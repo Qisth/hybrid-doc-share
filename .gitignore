@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Penyimpanan lokal prototipe (berisi kunci privat & dokumen uji)
+data/keys/
+data/files/
+
+# Hasil benchmark & grafik lokal
+*.csv
+*.png
+env_and_agility_report.txt
+
+# Editor & OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

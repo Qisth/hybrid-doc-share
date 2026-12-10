@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prototipe Berbagi Dokumen Hybrid (X25519 + ML-KEM-768)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1rem; color: #1f2937; }
+    section { border: 1px solid #d1d5db; border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.25rem; }
+    h1, h2 { margin-top: 0; }
+    label { display: block; margin-top: 0.5rem; font-size: 0.9rem; font-weight: 600; }
+    input, select, button { margin-top: 0.25rem; padding: 0.45rem 0.7rem; font-size: 0.95rem; }
+    button { cursor: pointer; background: #1d4ed8; color: #fff; border: none; border-radius: 6px; }
+    button:hover { background: #1e40af; }
+    table { width: 100%; border-collapse: collapse; margin-top: 0.75rem; font-size: 0.9rem; }
+    th, td { border-bottom: 1px solid #e5e7eb; padding: 0.5rem; text-align: left; }
+    .log { background: #f3f4f6; padding: 0.75rem; border-radius: 6px; font-family: monospace; font-size: 0.85rem; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Berbagi Dokumen Hybrid (X25519 + ML-KEM-768)</h1>
+  <p>Prototipe backend FastAPI + penyimpanan folder file (<code>data/keys</code> &amp; <code>data/files</code>).</p>
+
+  <section>
+    <h2>1. Buat Pasangan Kunci Penerima</h2>
+    <form id="keygenForm">
+      <label>ID Penerima (misal: <code>dosen_a</code> atau <code>staf_b</code>)
+        <input type="text" id="recipientIdInput" required placeholder="dosen_a" />
+      </label>
+      <label>Suite Kriptografi
+        <select id="keygenSuite"></select>
+      </label>
+      <button type="submit">Generate &amp; Simpan Kunci</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>2. Enkripsi &amp; Simpan Dokumen ke Folder</h2>
+    <form id="encryptForm">
+      <label>Pilih Penerima
+        <select id="encryptRecipient" required></select>
+      </label>
+      <label>Suite Enkripsi Paket
+        <select id="encryptSuite"></select>
+      </label>
+      <label>Pilih File Dokumen
+        <input type="file" id="fileInput" required />
+      </label>
+      <button type="submit">Enkripsi &amp; Simpan</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>3. Dokumen Tersimpan di Folder</h2>
+    <button type="button" onclick="refreshState()">Muat Ulang Daftar</button>
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Nama File</th>
+          <th>Penerima</th>
+          <th>Mode</th>
+          <th>Ukuran Paket</th>
+          <th>Aksi</th>
+        </tr>
+      </thead>
+      <tbody id="filesTableBody"></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Log Status</h2>
+    <div id="logBox" class="log">Siap.</div>
+  </section>
+
+  <script>
+    const logBox = document.getElementById("logBox");
+    function setLog(msg) {
+      logBox.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+    }
+
+    async function loadSuites() {
+      const res = await fetch("/api/suites");
+      const data = await res.json();
+      for (const id of ["keygenSuite", "encryptSuite"]) {
+        const sel = document.getElementById(id);
+        sel.innerHTML = "";
+        for (const s of data.suites) {
+          const opt = document.createElement("option");
+          opt.value = s.name;
+          opt.textContent = s.name;
+          if (s.name === data.default) opt.selected = true;
+          sel.appendChild(opt);
+        }
+      }
+    }
+
+    async function refreshState() {
+      await loadSuites();
+      const res = await fetch("/api/state");
+      const data = await res.json();
+
+      const sel = document.getElementById("encryptRecipient");
+      sel.innerHTML = "";
+      for (const r of data.recipients) {
+        const opt = document.createElement("option");
+        opt.value = r;
+        opt.textContent = r;
+        sel.appendChild(opt);
+      }
+
+      const tbody = document.getElementById("filesTableBody");
+      tbody.innerHTML = "";
+      for (const f of data.files) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><code>${f.doc_id}</code></td>
+          <td>${f.original_filename}</td>
+          <td>${f.recipient_id}</td>
+          <td>${f.mode}</td>
+          <td>${f.package_size_bytes} B</td>
+          <td><button type="button" onclick="decryptDoc('${f.doc_id}', '${f.original_filename}')">Dekripsi &amp; Unduh</button></td>
+        `;
+        tbody.appendChild(tr);
+      }
+    }
+
+    document.getElementById("keygenForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const recipient_id = document.getElementById("recipientIdInput").value;
+      const suite_name = document.getElementById("keygenSuite").value;
+      const res = await fetch("/api/keys/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ recipient_id, suite_name }),
+      });
+      const out = await res.json();
+      if (!res.ok) return setLog("Error: " + JSON.stringify(out.detail));
+      setLog("Kunci tersimpan: " + JSON.stringify(out));
+      await refreshState();
+    });
+
+    document.getElementById("encryptForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fileInput = document.getElementById("fileInput");
+      if (!fileInput.files.length) return;
+      const fd = new FormData();
+      fd.append("recipient_id", document.getElementById("encryptRecipient").value);
+      fd.append("suite_name", document.getElementById("encryptSuite").value);
+      fd.append("file", fileInput.files[0]);
+
+      const res = await fetch("/api/files/encrypt", { method: "POST", body: fd });
+      const out = await res.json();
+      if (!res.ok) return setLog("Error: " + JSON.stringify(out.detail));
+      setLog("Dokumen terenkripsi disimpan: " + JSON.stringify(out.metadata));
+      await refreshState();
+    });
+    async function decryptDoc(docId, filename) {
+      const res = await fetch(`/api/files/${docId}/decrypt`, { method: "POST" });
+      if (!res.ok) {
+        const err = await res.json();
+        return setLog("Dekripsi gagal: " + err.detail);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      setLog(`Berhasil mendekripsi & mengunduh ${filename} (mode: ${res.headers.get("X-Decrypted-Suite")})`);
+    }
+
+    refreshState();
+  </script>
+</body>
+</html>
